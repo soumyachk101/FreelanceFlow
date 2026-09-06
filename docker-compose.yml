@@ -1,0 +1,62 @@
+name: FreelanceFlow
+
+services:
+ backend:
+ build:
+ context: ./backend
+ dockerfile: Dockerfile
+ container_name: freelanceflow-backend
+ restart: unless-stopped
+ ports:
+ - "${BACKEND_PORT:-3000}:3000"
+ environment:
+ - NODE_ENV=${NODE_ENV:-production}
+ - SUPABASE_URL=${SUPABASE_URL}
+ - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+ - OPENAI_API_KEY=${OPENAI_API_KEY}
+ - REDIS_HOST=redis
+ - REDIS_PORT=6379
+ - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+ - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
+ - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
+ - EXCHANGE_RATE_API_KEY=${EXCHANGE_RATE_API_KEY}
+ - DEFAULT_CURRENCY=${DEFAULT_CURRENCY:-USD}
+ - LOG_LEVEL=${LOG_LEVEL:-info}
+ depends_on:
+ redis:
+ condition: service_healthy
+ volumes:
+ - ./backend/logs:/app/logs
+ healthcheck:
+ test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (r) => { process.exit(r.statusCode === 200 ? 0 : 1); })"]
+ interval: 30s
+ timeout: 10s
+ retries: 3
+
+ redis:
+ image: redis:7-alpine
+ container_name: freelanceflow-redis
+ restart: unless-stopped
+ volumes:
+ - redis-data:/data
+ healthcheck:
+ test: ["CMD", "redis-cli", "ping"]
+ interval: 10s
+ timeout: 5s
+ retries: 3
+
+ frontend:
+ build:
+ context: ./freelanceflow
+ dockerfile: Dockerfile.dev
+ container_name: freelanceflow-frontend
+ restart: unless-stopped
+ ports:
+ - "${FRONTEND_PORT:-3001}:3000"
+ environment:
+ - NEXT_PUBLIC_SUPABASE_URL=${NEXT_PUBLIC_SUPABASE_URL}
+ - NEXT_PUBLIC_SUPABASE_ANON_KEY=${NEXT_PUBLIC_SUPABASE_ANON_KEY}
+ - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-http://localhost:3001}
+
+volumes:
+ redis-data:

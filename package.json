@@ -1,0 +1,22 @@
+{
+ "name": "freelanceflow-monorepo",
+ "version": "1.0.0",
+ "private": true,
+ "description": "FreelanceFlow - AI-powered finance dashboard for freelancers",
+ "workspaces": [
+ "frontend",
+ "backend",
+ "shared"
+ ],
+ "scripts": {
+ "dev": "concurrently \"npm run dev:frontend\" \"npm run dev:backend\"",
+ "dev:frontend": "npm run dev --workspace=frontend",
+ "dev:backend": "npm run dev --workspace=backend",
+ "build": "npm run build --workspaces",
+ "typecheck": "npm run typecheck --workspaces --if-present",
+ "lint": "npm run lint --workspaces --if-present"
+ },
+ "devDependencies": {
+ "concurrently": "^8.2.2"
+ }
+}
