@@ -1,0 +1,70 @@
+# ============================================================
+# FreelanceFlow - Fly.io Deployment Configuration
+# ============================================================
+
+# Fly.toml for FreelanceFlow
+# Docs: https://fly.io/docs/reference/configuration/
+
+app = "freelanceflow"
+primary_region = "iad" # Change to your nearest region: lax, ams, sgp, syd, fra, etc.
+
+[build]
+ dockerfile = "Dockerfile"
+
+[env]
+ NODE_ENV = "production"
+ PORT = "3002"
+
+[http_service]
+ internal_port = 3002
+ force_https = true
+ auto_stop_machines = true
+ auto_start_machines = true
+ min_machines_running = 1
+ processes = ["app"]
+
+ [[http_service.checks]]
+ interval = "15s"
+ timeout = "5s"
+ grace_period = "30s"
+ method = "GET"
+ path = "/api/health"
+
+[http_service.concurrency]
+ type = "requests"
+ soft_limit = 200
+ hard_limit = 400
+
+[metrics]
+ port = 9091
+ path = "/metrics"
+
+# Redis - managed by Fly (optional, scales to zero)
+# Uncomment if using Fly Redis instead of self-hosted:
+# [[services]]
+# protocol = "tcp"
+# internal_port = 6379
+#
+# [[services.ports]]
+# port = 6379
+#
+# [[services.tcp_checks]]
+# interval = "15s"
+# timeout = "2s"
+# grace_period = "30s"
+
+# PostgreSQL - use Fly Postgres:
+# fly postgres create --name freelanceflow-db --region iad
+# Then set DATABASE_URL as a Fly secret:
+# fly secrets set DATABASE_URL="postgres://..."
+
+# Volume for persistent uploads / temp files (if needed)
+# Uncomment if the app stores files on local disk:
+# [mounts]
+# source = "freelanceflow_data"
+# destination = "/app/data"
+
+# Scaling
+[processes]
+ app = "node server.js"
+# worker = "npx tsx workers/queue.ts" # Uncomment for worker process

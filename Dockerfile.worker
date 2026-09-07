@@ -1,0 +1,41 @@
+# ============================================================
+# FreelanceFlow - Worker Dockerfile (lightweight)
+# Runs background job processor (email, invoices, reminders)
+# ============================================================
+
+FROM node:20-alpine AS runner
+
+RUN apk add --no-cache \
+ python3 \
+ make \
+ g++ \
+ libc6-compat \
+ openssl \
+ openssl-dev
+
+WORKDIR /app
+
+# Install deps
+COPY package.json package-lock.json ./
+RUN npm ci --production=false
+
+# Copy source + prisma schema
+COPY . .
+
+# Generate Prisma client
+RUN npx prisma generate
+
+# Remove dev deps for final image
+RUN npm prune --production && \
+ npm cache clean --force
+
+# Create non-root user
+RUN addgroup -g 1001 -S nodejs && \
+ adduser -S nextjs -u 1001 -G nodejs && \
+ chown -R nextjs:nodejs /app
+
+USER nextjs
+
+ENV NODE_ENV=production
+
+CMD ["npx", "tsx", "workers/queue.ts"]

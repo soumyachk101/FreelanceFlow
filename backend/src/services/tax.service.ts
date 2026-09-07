@@ -1,111 +1,238 @@
-import { SupabaseClient } from "@supabase/supabase-js";
-import { TaxEstimate, TaxBreakdownItem } from "../../types";
-import { IncomeService } from "./income.service";
-import { ExpenseService } from "./expense.service";
-import { createError } from "../../middleware/error-handler";
-import { z } from "zod";
+import { prisma } from '../lib/prisma';
+import { invalidatePattern } from '../lib/redis';
 
-export class TaxService {
- constructor(
- private supabase: SupabaseClient,
- private incomeService: IncomeService,
- private expenseService: ExpenseService,
- ) {}
+const TAX_BRACKETS_2024: Record<string, Array<{ min: number; max: number; rate: number }>> = {
+ single: [
+ { min: 0, max: 11600, rate: 0.10 },
+ { min: 11601, max: 47150, rate: 0.12 },
+ { min: 47151, max: 100525, rate: 0.22 },
+ { min: 100526, max: 191950, rate: 0.24 },
+ { min: 191951, max: 243725, rate: 0.32 },
+ { min: 243726, max: 609350, rate: 0.35 },
+ { min: 609351, max: Infinity, rate: 0.37 },
+ ],
+ married_joint: [
+ { min: 0, max: 23200, rate: 0.10 },
+ { min: 23201, max: 94300, rate: 0.12 },
+ { min: 94301, max: 201050, rate: 0.22 },
+ { min: 201051, max: 383900, rate: 0.24 },
+ { min: 383901, max: 487450, rate: 0.32 },
+ { min: 487451, max: 731200, rate: 0.35 },
+ { min: 731201, max: Infinity, rate: 0.37 },
+ ],
+ head_of_household: [
+ { min: 0, max: 16550, rate: 0.10 },
+ { min: 16551, max: 63100, rate: 0.12 },
+ { min: 63101, max: 100500, rate: 0.22 },
+ { min: 100501, max: 191950, rate: 0.24 },
+ { min: 191951, max: 243700, rate: 0.32 },
+ { min: 243701, max: 609350, rate: 0.35 },
+ { min: 609351, max: Infinity, rate: 0.37 },
+ ],
+};
 
- async calculate(userId: string, taxYear: number, userCurrency: string) {
- const yearStart = `${taxYear}-01-01T00:00:00Z`;
- const yearEnd = `${taxYear}-12-31T23:59:59Z`;
+const STATE_TAX_RATES: Record<string, number> = {
+ 'AL': 0.05, 'AK': 0, 'AZ': 0.025, 'AR': 0.049, 'CA': 0.133,
+ 'CO': 0.0455, 'CT': 0.0699, 'DE': 0, 'FL': 0, 'GA': 0.0575,
+ 'HI': 0.11, 'ID': 0.058, 'IL': 0.0495, 'IN': 0.0323, 'IA': 0.0853,
+ 'KS': 0.057, 'KY': 0.05, 'LA': 0.06, 'ME': 0.0715, 'MD': 0.0575,
+ 'MA': 0.05, 'MI': 0.0425, 'MN': 0.0985, 'MS': 0.05, 'MO': 0.054,
+ 'MT': 0.069, 'NE': 0.0684, 'NV': 0, 'NH': 0, 'NJ': 0.1075,
+ 'NM': 0.049, 'NY': 0.109, 'NC': 0.0475, 'ND': 0.029, 'OH': 0.0399,
+ 'OK': 0.045, 'OR': 0.099, 'PA': 0.0307, 'RI': 0.0599, 'SC': 0.07,
+ 'SD': 0, 'TN': 0, 'TX': 0, 'UT': 0.0495, 'VT': 0.0875,
+ 'VA': 0.0575, 'WA': 0, 'WV': 0.065, 'WI': 0.0765, 'WY': 0,
+ 'DC': 0.1075,
+};
 
- const incomeData = await this.incomeService.getSummary(userId, yearStart, yearEnd, userCurrency);
- const expenseData = await this.expenseService.getSummary(userId, yearStart, yearEnd, userCurrency);
+const SELF_EMPLOYMENT_TAX_RATE = 0.153;
+const DEDUCTION_RATE = 0.25; // 25% self-employment deduction
 
- const estimatedIncome = incomeData.total_amount;
- const estimatedExpenses = expenseData.tax_deductible_amount;
- const taxableIncome = Math.max(0, estimatedIncome - estimatedExpenses);
+export async function generateTaxEstimate(params: {
+ profileId: string;
+ year: number;
+ quarter?: number;
+ filingStatus?: string;
+ state?: string;
+ deductions?: number;
+}): Promise<{ estimatedTax: number; taxableIncome: number; effectiveRate: number }> {
+ const { profileId, year, quarter = 0, filingStatus = 'single', state = 'CA', deductions = 0 } = params;
 
- const breakdown = this.calculateBreakdown(taxableIncome, userCurrency);
- const estimatedTax = breakdown.reduce((sum, item) => sum + item.tax_amount, 0);
- const effectiveRate = estimatedIncome > 0 ? (estimatedTax / estimatedIncome) * 100 : 0;
+ const startDate = quarter > 0 ? new Date(year, (quarter - 1) * 3, 1) : new Date(year, 0, 1);
+ const endDate = quarter > 0 ? new Date(year, quarter * 3, 0) : new Date(year, 11, 31);
 
- const taxEstimate = {
- user_id: userId,
- tax_year: taxYear,
- estimated_income: Math.round(estimatedIncome * 100) / 100,
- estimated_expenses: Math.round(estimatedExpenses * 100) / 100,
- taxable_income: Math.round(taxableIncome * 100) / 100,
- estimated_tax: Math.round(estimatedTax * 100) / 100,
- effective_rate: Math.round(effectiveRate * 100) / 100,
- currency: userCurrency,
- breakdown,
- };
+ const [incomeData, expenseData] = await Promise.all([
+ prisma.income.findMany({
+ where: {
+ profileId,
+ date: { gte: startDate, lte: endDate },
+ },
+ include: { category: { select: { name: true } } },
+ }),
+ prisma.expense.findMany({
+ where: {
+ profileId,
+ date: { gte: startDate, lte: endDate },
+ },
+ }),
+ ]);
 
- const { data, error } = await this.supabase
- .from("tax_estimates")
- .upsert(taxEstimate, { onConflict: "user_id,tax_year" })
- .select()
- .single();
+ const totalIncome = incomeData.reduce((sum, inc) => sum + inc.amount, 0);
+ const totalExpenses = expenseData.reduce((sum, exp) => sum + exp.amount, 0);
 
- if (error) throw createError(error.message, 400);
- return data as TaxEstimate;
- }
+ const businessExpenses = totalExpenses;
+ const seDeduction = totalIncome * DEDUCTION_RATE;
+ const netEarnings = totalIncome - seDeduction;
+ const taxableIncome = Math.max(0, netEarnings - deductions - businessExpenses);
 
- private calculateBreakdown(taxableIncome: number, currency: string): TaxBreakdownItem[] {
- const brackets = [
- { min: 0, max: 10000, rate: 0.10 },
- { min: 10000, max: 40000, rate: 0.12 },
- { min: 40000, max: 80000, rate: 0.22 },
- { min: 80000, max: 165000, rate: 0.24 },
- { min: 165000, max: 215000, rate: 0.32 },
- { min: 215000, max: Infinity, rate: 0.35 },
- ];
-
- const breakdown: TaxBreakdownItem[] = [];
- let remainingIncome = taxableIncome;
+ const brackets = TAX_BRACKETS_2024[filingStatus] || TAX_BRACKETS_2024.single;
+ let federalTax = 0;
 
  for (const bracket of brackets) {
- if (remainingIncome <= 0) break;
+ if (taxableIncome > bracket.min) {
+ const amountInBracket = Math.min(taxableIncome, bracket.max) - bracket.min;
+ federalTax += amountInBracket * bracket.rate;
+ }
+ }
 
- const taxableInBracket = Math.min(remainingIncome, bracket.max - bracket.min);
- const taxAmount = taxableInBracket * bracket.rate;
+ const selfEmploymentTax = netEarnings * SELF_EMPLOYMENT_TAX_RATE;
+ const stateTax = taxableIncome * (STATE_TAX_RATES[state] || 0.05);
 
- if (taxAmount > 0.01) {
- breakdown.push({
- category: `Income $${bracket.min.toLocaleString()} - ${bracket.max === Infinity ? '+' : `$${bracket.max.toLocaleString()}`}`,
- amount: Math.round(taxableInBracket * 100) / 100,
- rate: bracket.rate * 100,
- tax_amount: Math.round(taxAmount * 100) / 100,
+ const estimatedTax = federalTax + selfEmploymentTax + stateTax;
+ const effectiveRate = taxableIncome > 0 ? (estimatedTax / taxableIncome) * 100 : 0;
+
+ const existing = await prisma.taxEstimate.findFirst({
+ where: { profileId, year, quarter },
+ });
+
+ if (existing) {
+ await prisma.taxEstimate.update({
+ where: { id: existing.id },
+ data: {
+ estimatedTax,
+ taxableIncome,
+ deductions,
+ taxRate: effectiveRate,
+ filingStatus,
+ state,
+ },
+ });
+ } else {
+ await prisma.taxEstimate.create({
+ data: {
+ profileId,
+ year,
+ quarter,
+ estimatedTax,
+ taxableIncome,
+ deductions,
+ taxRate: effectiveRate,
+ filingStatus,
+ state,
+ },
  });
  }
 
- remainingIncome -= taxableInBracket;
+ await invalidatePattern(`tax:${profileId}:*`);
+
+ return { estimatedTax, taxableIncome, effectiveRate };
+}
+
+export async function getTaxEstimates(
+ profileId: string,
+ year?: number
+): Promise<unknown[]> {
+ const where: Record<string, unknown> = { profileId };
+ if (year) {
+ (where as Record<string, unknown>).year = year;
  }
 
- return breakdown;
+ return prisma.taxEstimate.findMany({
+ where,
+ orderBy: [{ year: 'desc' }, { quarter: 'desc' }],
+ });
+}
+
+export async function updateTaxEstimate(
+ estimateId: string,
+ profileId: string,
+ data: {
+ notes?: string;
+ isReviewed?: boolean;
+ estimatedTax?: number;
+ taxableIncome?: number;
+ deductions?: number;
+ taxRate?: number;
+ filingStatus?: string;
+ state?: string;
+}
+): Promise<unknown> {
+ const estimate = await prisma.taxEstimate.update({
+ where: { id: estimateId, profileId },
+ data,
+ });
+
+ await invalidatePattern(`tax:${profileId}:*`);
+ return estimate;
+}
+
+export async function calculateQuarterlyComparison(profileId: string, year: number) {
+ const estimates = await prisma.taxEstimate.findMany({
+ where: { profileId, year },
+ orderBy: { quarter: 'asc' },
+ });
+
+ const annualEstimate = estimates.find((e) => e.quarter === 0);
+
+ return {
+ quarters: estimates.filter((e) => e.quarter > 0),
+ annual: annualEstimate || null,
+ totalEstimated: estimates.reduce((sum, e) => sum + e.estimatedTax, 0),
+ };
+}
+
+export function calculateSelfEmploymentTax(netEarnings: number): {
+ seTax: number;
+ medicare: number;
+ socialSecurity: number;
+ incomeTax: number;
+ total: number;
+} {
+ const ssWageBase = 168600; // 2024 limit
+ const seDeduction = netEarnings * DEDUCTION_RATE;
+ const taxableEarnings = netEarnings - seDeduction;
+
+ const socialSecurity = Math.min(taxableEarnings, ssWageBase) * 0.124;
+ const medicare = taxableEarnings * 0.029;
+ const seTax = socialSecurity + medicare;
+
+ const brackets = TAX_BRACKETS_2024.single;
+ let incomeTax = 0;
+ for (const bracket of brackets) {
+ if (taxableEarnings > bracket.min) {
+ const amountInBracket = Math.min(taxableEarnings, bracket.max) - bracket.min;
+ incomeTax += amountInBracket * bracket.rate;
+ }
  }
 
- async getEstimate(userId: string, taxYear: number) {
- const { data, error } = await this.supabase
- .from("tax_estimates")
- .select("*")
- .eq("user_id", userId)
- .eq("tax_year", taxYear)
- .single();
+ return {
+ seTax,
+ medicare,
+ socialSecurity,
+ incomeTax,
+ total: seTax + incomeTax,
+ };
+}
 
- if (error && error.code !== "PGRST116") {
- throw createError(error.message, 400);
- }
+export function calculateTaxSavings(
+ expenses: Array<{ amount: number; isBusinessExpense: boolean }>
+): { totalDeductible: number; taxSavings: number } {
+ const totalDeductible = expenses
+ .filter((e) => e.isBusinessExpense)
+ .reduce((sum, e) => sum + e.amount, 0);
 
- return data as TaxEstimate | null;
- }
+ const estimatedMarginalRate = 0.22; // Simplified
+ const taxSavings = totalDeductible * estimatedMarginalRate;
 
- async listEstimates(userId: string) {
- const { data, error } = await this.supabase
- .from("tax_estimates")
- .select("*")
- .eq("user_id", userId)
- .order("tax_year", { ascending: false });
-
- if (error) throw createError(error.message, 400);
- return data as TaxEstimate[];
- }
+ return { totalDeductible, taxSavings };
 }

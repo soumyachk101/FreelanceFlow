@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+:root {
+ --background: #ffffff;
+ --foreground: #0a0a0a;
+ --card: #ffffff;
+ --card-foreground: #0a0a0a;
+ --radius: 0.75rem;
+}
+
+.dark {
+ --background: #0a0a0a;
+ --foreground: #fafafa;
+ --card: #171717;
+ --card-foreground: #fafafa;
+}
+
+body {
+ background-color: var(--background);
+ color: var(--foreground);
+ font-family: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+.font-mono {
+ font-family: "JetBrains Mono", "Fira Code", monospace;
+}
+
+@layer utilities {
+ .text-balance {
+ text-wrap: balance;
+ }
+}

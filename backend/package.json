@@ -1,34 +1,42 @@
 {
  "name": "freelanceflow-backend",
  "version": "1.0.0",
- "description": "FreelanceFlow backend API with Supabase, AI insights, and Stripe billing",
- "main": "dist/index.js",
+ "description": "FreelanceFlow backend API",
+ "main": "dist/src/index.js",
  "scripts": {
  "dev": "tsx watch src/index.ts",
  "build": "tsc",
- "start": "node dist/index.js",
- "migrate": "supabase migration up",
- "generate": "supabase gen types typescript --project-id ${SUPABASE_PROJECT_ID} > src/types/database.ts"
+ "start": "node dist/src/index.js",
+ "db:migrate": "prisma migrate dev",
+ "db:generate": "prisma generate",
+ "db:push": "prisma db push",
+ "db:seed": "tsx prisma/seed.ts",
+ "db:studio": "prisma studio",
+ "lint": "eslint src --ext .ts",
+ "format": "prettier --write \"src/**/*.ts\""
  },
  "dependencies": {
- "@supabase/supabase-js": "^2.49.1",
- "openai": "^4.73.1",
- "bullmq": "^5.38.0",
- "cors": "^2.8.5",
- "dotenv": "^16.4.7",
- "zod": "^3.24.1",
- "pdf-lib": "^1.17.1",
- "uuid": "^11.1.0",
- "stripe": "^17.5.0",
- "exchangerate-api": "^1.0.3"
+ "@fastify/cors": "^9.0.0",
+ "@fastify/jwt": "^8.0.0",
+ "@fastify/rate-limit": "^9.0.0",
+ "@prisma/client": "^5.0.0",
+ "bcrypt": "^5.1.0",
+ "fastify": "^4.26.0",
+ "ioredis": "^5.3.0",
+ "pdf-lib": "^1.17.0",
+ "pino": "^8.19.0",
+ "resend": "^4.0.0",
+ "stripe": "^16.0.0",
+ "zod": "^3.22.0"
  },
  "devDependencies": {
- "@types/cors": "^2.8.17",
- "@types/node": "^22.10.2",
- "@types/pdf-lib": "^1.0.16",
- "@types/uuid": "^10.0.0",
- "tsx": "^4.19.2",
- "typescript": "^5.7.2",
- "supabase": "^1.218.5"
+ "@types/bcrypt": "^5.0.0",
+ "@types/node": "^20.0.0",
+ "prisma": "^5.0.0",
+ "tsx": "^4.7.0",
+ "typescript": "^5.3.0"
+ },
+ "engines": {
+ "node": ">=20.0.0"
  }
 }

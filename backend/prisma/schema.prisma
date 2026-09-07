@@ -1,0 +1,241 @@
+generator client {
+ provider = "prisma-client-js"
+}
+
+datasource db {
+ provider = "postgresql"
+ url = env("DATABASE_URL")
+}
+
+model Profile {
+ id String @id @default(cuid())
+ userId String @unique @map("user_id")
+ email String @unique
+ firstName String? @map("first_name")
+ lastName String? @map("last_name")
+ company String?
+ phone String?
+ address String?
+ city String?
+ state String?
+ zipCode String? @map("zip_code")
+ country String? @default("US")
+ currency String? @default("USD")
+ timezone String? @default("America/New_York")
+ avatarUrl String? @map("avatar_url")
+ plan String? @default("free") // free, pro, enterprise
+ createdAt DateTime @default(now()) @map("created_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+
+ projects Project[]
+ timeEntries TimeEntry[]
+ invoices Invoice[]
+ expenses Expense[]
+ incomes Income[]
+ categories Category[]
+ taxEstimates TaxEstimate[]
+ insights Insight[]
+ subscriptions Subscription[]
+
+ @@map("profiles")
+}
+
+model Project {
+ id String @id @default(cuid())
+ profileId String @map("profile_id")
+ name String
+ description String?
+ clientId String? @map("client_id")
+ status String @default("active") // active, completed, on_hold, archived
+ budget Float?
+ currency String? @default("USD")
+ hourlyRate Float? @map("hourly_rate")
+ startDate DateTime? @map("start_date")
+ endDate DateTime? @map("end_date")
+ createdAt DateTime @default(now()) @map("created_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+
+ profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+ timeEntries TimeEntry[]
+ invoices Invoice[]
+
+ @@map("projects")
+}
+
+model TimeEntry {
+ id String @id @default(cuid())
+ profileId String @map("profile_id")
+ projectId String @map("project_id")
+ description String?
+ startTime DateTime @map("start_time")
+ endTime DateTime? @map("end_time")
+ duration Int? // minutes
+ billable Boolean @default(true)
+ hourlyRate Float? @map("hourly_rate")
+ tags String[] @default([])
+ createdAt DateTime @default(now()) @map("created_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+
+ profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+ project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+ @@map("time_entries")
+}
+
+model Invoice {
+ id String @id @default(cuid())
+ profileId String @map("profile_id")
+ projectId String @map("project_id")
+ invoiceNumber String @unique @map("invoice_number")
+ status String @default("draft") // draft, sent, viewed, paid, overdue, cancelled
+ currency String? @default("USD")
+ subtotal Float @default(0)
+ taxRate Float? @map("tax_rate") @default(0)
+ taxAmount Float? @map("tax_amount") @default(0)
+ discount Float? @default(0)
+ total Float @default(0)
+ paidAt DateTime? @map("paid_at")
+ dueDate DateTime? @map("due_date")
+ sentAt DateTime? @map("sent_at")
+ notes String?
+ lineItems Json @default("[]")
+ createdAt DateTime @default(now()) @map("created_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+
+ profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+ project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+ @@map("invoices")
+}
+
+model Expense {
+ id String @id @default(cuid())
+ profileId String @map("profile_id")
+ categoryId String @map("category_id")
+ amount Float
+ currency String? @default("USD")
+ description String?
+ vendor String?
+ date DateTime @default(now())
+ receiptUrl String? @map("receipt_url")
+ tags String[] @default([])
+ createdAt DateTime @default(now()) @map("created_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+
+ profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+ category Category @relation(fields: [categoryId], references: [id])
+
+ @@map("expenses")
+}
+
+model Income {
+ id String @id @default(cuid())
+ profileId String @map("profile_id")
+ categoryId String @map("category_id")
+ amount Float
+ currency String? @default("USD")
+ description String?
+ source String?
+ date DateTime @default(now())
+ invoiceId String? @map("invoice_id")
+ tags String[] @default([])
+ createdAt DateTime @default(now()) @map("created_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+
+ profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+ category Category @relation(fields: [categoryId], references: [id])
+
+ @@map("income")
+}
+
+model Category {
+ id String @id @default(cuid())
+ profileId String @map("profile_id")
+ name String
+ type String // expense, income
+ color String? @default("#6366f1")
+ icon String?
+ isDefault Boolean @default(false) @map("is_default")
+ createdAt DateTime @default(now()) @map("created_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+
+ profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+ expenses Expense[]
+ incomes Income[]
+
+ @@unique([profileId, name, type], map: "unique_category")
+ @@map("categories")
+}
+
+model TaxEstimate {
+ id String @id @default(cuid())
+ profileId String @map("profile_id")
+ year Int
+ quarter Int? @default(0) // 0 = annual, 1-4 = quarterly
+ estimatedTax Float @map("estimated_tax")
+ taxableIncome Float @map("taxable_income")
+ deductions Float? @default(0)
+ taxRate Float @default(0) @map("tax_rate")
+ filingStatus String? @default("single") @map("filing_status")
+ state String?
+ notes String?
+ isReviewed Boolean @default(false) @map("is_reviewed")
+ generatedAt DateTime @default(now()) @map("generated_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+
+ profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+ @@unique([profileId, year, quarter], map: "unique_tax_estimate")
+ @@map("tax_estimates")
+}
+
+model Insight {
+ id String @id @default(cuid())
+ profileId String @map("profile_id")
+ type String // revenue, expense, cashflow, project
+ title String
+ description String?
+ data Json
+ priority String @default("info") // info, warning, success, error
+ isDismissed Boolean @default(false) @map("is_dismissed")
+ actionRequired Boolean @default(false) @map("action_required")
+ generatedAt DateTime @default(now()) @map("generated_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+
+ profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+ @@map("insights")
+}
+
+model Subscription {
+ id String @id @default(cuid())
+ profileId String @unique @map("profile_id")
+ plan String // free, pro, enterprise
+ status String @default("active") // active, cancelled, past_due
+ stripeCustomerId String? @unique @map("stripe_customer_id")
+ stripePriceId String? @map("stripe_price_id")
+ currentPeriodStart DateTime @map("current_period_start")
+ currentPeriodEnd DateTime @map("current_period_end")
+ cancelAtPeriodEnd Boolean @default(false) @map("cancel_at_period_end")
+ createdAt DateTime @default(now()) @map("created_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+
+ profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+ @@map("subscriptions")
+}
+
+model WebhookEvent {
+ id String @id @default(cuid())
+ source String // stripe, paypal
+ eventId String @unique @map("event_id")
+ eventType String @map("event_type")
+ payload Json
+ processed Boolean @default(false)
+ error String?
+ createdAt DateTime @default(now()) @map("created_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+
+ @@index([source, processed])
+ @@map("webhook_events")
+}
